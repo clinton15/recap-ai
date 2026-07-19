@@ -27,7 +27,11 @@ export function AppHeader({ email }: AppHeaderProps) {
           <nav className="flex items-center gap-3 text-sm sm:gap-4">
             {NAV_LINKS.map((link) => {
               const isActive =
-                pathname === link.href || pathname.startsWith(`${link.href}/`);
+                link.href === "/dashboard"
+                  ? pathname === "/dashboard" ||
+                    pathname.startsWith("/interviews")
+                  : pathname === link.href ||
+                    pathname.startsWith(`${link.href}/`);
               return (
                 <Link
                   key={link.href}
