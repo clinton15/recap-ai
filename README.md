@@ -6,7 +6,7 @@ AI-powered interview retrospective tool for a 2-day hackathon.
 
 - Next.js 14 (App Router) + TypeScript
 - Supabase (Postgres + magic link auth)
-- OpenAI API
+- Google Gemini API
 - Tailwind CSS + shadcn/ui
 - recharts
 
@@ -28,7 +28,7 @@ Fill in:
 
 - `NEXT_PUBLIC_SUPABASE_URL`
 - `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-- `OPENAI_API_KEY` (needed for later AI features)
+- `GEMINI_API_KEY` (needed for topic extraction and prep insights)
 
 3. In the Supabase dashboard:
 
