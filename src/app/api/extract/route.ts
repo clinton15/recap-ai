@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import { NextResponse } from "next/server";
+import { toFriendlyAiError } from "@/lib/ai-errors";
 import { createClient } from "@/lib/supabase/server";
 import type { ExtractedTopicInput } from "@/lib/types";
 
@@ -160,8 +161,10 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ interviewId, topics });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Unexpected extraction error";
-    return NextResponse.json({ error: message }, { status: 500 });
+    const { message, status } = toFriendlyAiError(
+      error,
+      "Couldn't extract topics right now. Please try again."
+    );
+    return NextResponse.json({ error: message }, { status });
   }
 }

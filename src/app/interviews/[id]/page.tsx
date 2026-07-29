@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { AppHeader } from "@/components/app-header";
-import { ConfidenceIndicator } from "@/components/confidence-indicator";
 import { DeleteInterviewButton } from "@/components/delete-interview-button";
+import { TopicCard } from "@/components/topic-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -128,15 +128,7 @@ export default async function InterviewDetailPage({
           ) : (
             <div className="grid gap-4">
               {extractedTopics.map((topic) => (
-                <Card key={topic.id}>
-                  <CardHeader className="space-y-3">
-                    <div className="flex items-start justify-between gap-4">
-                      <CardTitle className="text-base">{topic.topic}</CardTitle>
-                      <ConfidenceIndicator value={topic.confidence} />
-                    </div>
-                    <CardDescription>{topic.summary}</CardDescription>
-                  </CardHeader>
-                </Card>
+                <TopicCard key={topic.id} topic={topic} />
               ))}
             </div>
           )}

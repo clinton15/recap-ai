@@ -34,3 +34,8 @@ export type ConfidenceTrendPoint = {
   label: string;
   averageConfidence: number;
 };
+
+export type TopicConfidenceTrend = {
+  topic: string;
+  points: ConfidenceTrendPoint[];
+};

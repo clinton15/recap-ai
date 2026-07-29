@@ -15,7 +15,15 @@ import type {
   ConfidenceTrendPoint,
   ExtractedTopic,
   Interview,
+  TopicConfidenceTrend,
 } from "@/lib/types";
+
+function formatTrendLabel(interviewDate: string) {
+  return new Date(`${interviewDate}T00:00:00`).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+  });
+}
 
 function createTrend(
   interviews: Interview[],
@@ -37,19 +45,84 @@ function createTrend(
 
     const average =
       scores.reduce((total, score) => total + score, 0) / scores.length;
-    const date = new Date(`${interview.interview_date}T00:00:00`);
 
     return [
       {
         date: interview.interview_date,
-        label: date.toLocaleDateString(undefined, {
-          month: "short",
-          day: "numeric",
-        }),
+        label: formatTrendLabel(interview.interview_date),
         averageConfidence: Math.round(average * 10) / 10,
       },
     ];
   });
+}
+
+function createTopicTrends(
+  interviews: Interview[],
+  topics: ExtractedTopic[]
+): TopicConfidenceTrend[] {
+  const interviewById = new Map(
+    interviews.map((interview) => [interview.id, interview])
+  );
+
+  // Group by normalized topic name; keep a display label from the first sighting.
+  const byTopic = new Map<
+    string,
+    {
+      displayName: string;
+      byInterview: Map<string, number[]>;
+    }
+  >();
+
+  topics.forEach((topic) => {
+    if (!interviewById.has(topic.interview_id)) {
+      return;
+    }
+
+    const key = topic.topic.trim().toLowerCase();
+    if (!key) {
+      return;
+    }
+
+    const entry = byTopic.get(key) ?? {
+      displayName: topic.topic.trim(),
+      byInterview: new Map<string, number[]>(),
+    };
+    const scores = entry.byInterview.get(topic.interview_id) ?? [];
+    scores.push(topic.confidence);
+    entry.byInterview.set(topic.interview_id, scores);
+    byTopic.set(key, entry);
+  });
+
+  const orderedInterviewIds = interviews.map((interview) => interview.id);
+
+  return Array.from(byTopic.values())
+    .filter((entry) => entry.byInterview.size >= 2)
+    .map((entry) => {
+      const points = orderedInterviewIds.flatMap((interviewId) => {
+        const scores = entry.byInterview.get(interviewId);
+        const interview = interviewById.get(interviewId);
+        if (!scores?.length || !interview) {
+          return [];
+        }
+
+        const average =
+          scores.reduce((total, score) => total + score, 0) / scores.length;
+
+        return [
+          {
+            date: interview.interview_date,
+            label: formatTrendLabel(interview.interview_date),
+            averageConfidence: Math.round(average * 10) / 10,
+          },
+        ];
+      });
+
+      return {
+        topic: entry.displayName,
+        points,
+      };
+    })
+    .sort((a, b) => a.topic.localeCompare(b.topic));
 }
 
 export default async function PrepPage() {
@@ -71,6 +144,23 @@ export default async function PrepPage() {
 
   const interviewList = interviews ?? [];
   let trend: ConfidenceTrendPoint[] = [];
+  let topicTrends: TopicConfidenceTrend[] = [];
+
+  const roles = Array.from(
+    new Set(
+      interviewList
+        .map((interview) => interview.role.trim())
+        .filter(Boolean)
+    )
+  ).sort((a, b) => a.localeCompare(b));
+
+  const companies = Array.from(
+    new Set(
+      interviewList
+        .map((interview) => interview.company.trim())
+        .filter(Boolean)
+    )
+  ).sort((a, b) => a.localeCompare(b));
 
   if (interviewList.length >= 2) {
     const { data: topics } = await supabase
@@ -82,7 +172,9 @@ export default async function PrepPage() {
       )
       .returns<ExtractedTopic[]>();
 
-    trend = createTrend(interviewList, topics ?? []);
+    const extractedTopics = topics ?? [];
+    trend = createTrend(interviewList, extractedTopics);
+    topicTrends = createTopicTrends(interviewList, extractedTopics);
   }
 
   return (
@@ -115,7 +207,12 @@ export default async function PrepPage() {
             </CardContent>
           </Card>
         ) : (
-          <PrepInsightsView trend={trend} />
+          <PrepInsightsView
+            trend={trend}
+            topicTrends={topicTrends}
+            roles={roles}
+            companies={companies}
+          />
         )}
       </main>
     </div>

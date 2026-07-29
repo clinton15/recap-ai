@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CartesianGrid,
   Line,
@@ -19,11 +19,24 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
-import type { ConfidenceTrendPoint, PrepInsights } from "@/lib/types";
+import type {
+  ConfidenceTrendPoint,
+  PrepInsights,
+  TopicConfidenceTrend,
+} from "@/lib/types";
+
+type PrepFilterOption =
+  | { type: "all" }
+  | { type: "role"; value: string }
+  | { type: "company"; value: string };
 
 type PrepInsightsViewProps = {
   trend: ConfidenceTrendPoint[];
+  topicTrends: TopicConfidenceTrend[];
+  roles: string[];
+  companies: string[];
 };
 
 type TooltipPayload = {
@@ -34,9 +47,11 @@ type TooltipPayload = {
 function ConfidenceTooltip({
   active,
   payload,
+  scoreLabel,
 }: {
   active?: boolean;
   payload?: TooltipPayload[];
+  scoreLabel: string;
 }) {
   const point = payload?.[0]?.payload;
   if (!active || !point) {
@@ -49,7 +64,7 @@ function ConfidenceTooltip({
       <div className="flex items-center gap-2">
         <ConfidenceIndicator value={point.averageConfidence} />
         <span className="text-xs text-muted-foreground">
-          {point.averageConfidence.toFixed(1)} average
+          {point.averageConfidence.toFixed(1)} {scoreLabel}
         </span>
       </div>
     </div>
@@ -82,17 +97,86 @@ function PrepLoading() {
   );
 }
 
-export function PrepInsightsView({ trend }: PrepInsightsViewProps) {
+function parseFilterValue(raw: string): PrepFilterOption {
+  if (raw.startsWith("role:")) {
+    return { type: "role", value: raw.slice("role:".length) };
+  }
+  if (raw.startsWith("company:")) {
+    return { type: "company", value: raw.slice("company:".length) };
+  }
+  return { type: "all" };
+}
+
+function filterToSelectValue(filter: PrepFilterOption) {
+  if (filter.type === "role") {
+    return `role:${filter.value}`;
+  }
+  if (filter.type === "company") {
+    return `company:${filter.value}`;
+  }
+  return "all";
+}
+
+function buildPrepUrl(filter: PrepFilterOption) {
+  const params = new URLSearchParams();
+  if (filter.type === "role") {
+    params.set("role", filter.value);
+  } else if (filter.type === "company") {
+    params.set("company", filter.value);
+  }
+  const query = params.toString();
+  return query ? `/api/prep?${query}` : "/api/prep";
+}
+
+export function PrepInsightsView({
+  trend,
+  topicTrends,
+  roles,
+  companies,
+}: PrepInsightsViewProps) {
+  const [filter, setFilter] = useState<PrepFilterOption>({ type: "all" });
+  const [selectedTopic, setSelectedTopic] = useState("overall");
   const [insights, setInsights] = useState<PrepInsights | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const loadInsights = useCallback(async () => {
+  const hasFilters = roles.length > 0 || companies.length > 0;
+
+  const chartData = useMemo(() => {
+    if (selectedTopic === "overall") {
+      return trend;
+    }
+
+    return (
+      topicTrends.find((entry) => entry.topic === selectedTopic)?.points ?? []
+    );
+  }, [selectedTopic, topicTrends, trend]);
+
+  const chartDescription =
+    selectedTopic === "overall"
+      ? "Average confidence across extracted topics for each interview."
+      : `Confidence for “${selectedTopic}” across the interviews where it appeared.`;
+
+  const scoreLabel = selectedTopic === "overall" ? "average" : "confidence";
+
+  const scopeDescription = useMemo(() => {
+    if (filter.type === "role") {
+      return `Patterns from interviews with roles similar to “${filter.value}”.`;
+    }
+    if (filter.type === "company") {
+      return `Patterns from interviews at companies similar to “${filter.value}”.`;
+    }
+    return "Patterns and priorities generated from your complete history.";
+  }, [filter]);
+
+  const loadInsights = useCallback(async (nextFilter: PrepFilterOption) => {
     setLoading(true);
     setError(null);
 
     try {
-      const response = await fetch("/api/prep", { cache: "no-store" });
+      const response = await fetch(buildPrepUrl(nextFilter), {
+        cache: "no-store",
+      });
       const payload = (await response.json()) as PrepInsights & {
         error?: string;
       };
@@ -103,6 +187,7 @@ export function PrepInsightsView({ trend }: PrepInsightsViewProps) {
 
       setInsights(payload);
     } catch (loadError) {
+      setInsights(null);
       setError(
         loadError instanceof Error
           ? loadError.message
@@ -114,28 +199,50 @@ export function PrepInsightsView({ trend }: PrepInsightsViewProps) {
   }, []);
 
   useEffect(() => {
-    void loadInsights();
-  }, [loadInsights]);
+    void loadInsights(filter);
+  }, [filter, loadInsights]);
 
   return (
     <div className="space-y-8">
       <Card>
-        <CardHeader>
-          <CardTitle>Confidence trend</CardTitle>
-          <CardDescription>
-            Average confidence across extracted topics for each interview.
-          </CardDescription>
+        <CardHeader className="gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="space-y-1.5">
+            <CardTitle>Confidence trend</CardTitle>
+            <CardDescription>{chartDescription}</CardDescription>
+          </div>
+          {topicTrends.length > 0 && (
+            <div className="w-full space-y-2 sm:w-72">
+              <Label htmlFor="topic-trend">Topic</Label>
+              <select
+                id="topic-trend"
+                className="flex h-10 w-full rounded-md border border-input bg-white px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                value={selectedTopic}
+                onChange={(event) => setSelectedTopic(event.target.value)}
+              >
+                <option value="overall">Overall average</option>
+                {topicTrends.map((entry) => (
+                  <option key={entry.topic} value={entry.topic}>
+                    {entry.topic}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </CardHeader>
         <CardContent>
-          {trend.length === 0 ? (
+          {chartData.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              No confidence data is available yet. Add detailed notes to your
-              next interview.
+              {selectedTopic === "overall"
+                ? "No confidence data is available yet. Add detailed notes to your next interview."
+                : "This topic doesn’t have enough interview points to chart yet."}
             </p>
           ) : (
             <div className="h-72 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={trend} margin={{ top: 8, right: 12, left: -20 }}>
+                <LineChart
+                  data={chartData}
+                  margin={{ top: 8, right: 12, left: -20 }}
+                >
                   <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                   <XAxis
                     dataKey="label"
@@ -151,7 +258,9 @@ export function PrepInsightsView({ trend }: PrepInsightsViewProps) {
                     tickLine={false}
                     axisLine={false}
                   />
-                  <Tooltip content={<ConfidenceTooltip />} />
+                  <Tooltip
+                    content={<ConfidenceTooltip scoreLabel={scoreLabel} />}
+                  />
                   <Line
                     type="monotone"
                     dataKey="averageConfidence"
@@ -168,13 +277,52 @@ export function PrepInsightsView({ trend }: PrepInsightsViewProps) {
       </Card>
 
       <section className="space-y-4 rounded-xl border border-primary/20 bg-indigo-50/40 p-5">
-        <div>
-          <h2 className="text-xl font-semibold tracking-tight">
-            Your next-interview prep
-          </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Patterns and priorities generated from your complete history.
-          </p>
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h2 className="text-xl font-semibold tracking-tight">
+              Your next-interview prep
+            </h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {scopeDescription}
+            </p>
+          </div>
+
+          {hasFilters && (
+            <div className="w-full space-y-2 sm:w-72">
+              <Label htmlFor="prep-scope">Analyze by</Label>
+              <select
+                id="prep-scope"
+                className="flex h-10 w-full rounded-md border border-input bg-white px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                value={filterToSelectValue(filter)}
+                onChange={(event) =>
+                  setFilter(parseFilterValue(event.target.value))
+                }
+              >
+                <option value="all">All interviews</option>
+                {roles.length > 0 && (
+                  <optgroup label="Role">
+                    {roles.map((role) => (
+                      <option key={`role:${role}`} value={`role:${role}`}>
+                        {role}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {companies.length > 0 && (
+                  <optgroup label="Company">
+                    {companies.map((company) => (
+                      <option
+                        key={`company:${company}`}
+                        value={`company:${company}`}
+                      >
+                        {company}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+            </div>
+          )}
         </div>
 
         {loading ? (
@@ -186,7 +334,9 @@ export function PrepInsightsView({ trend }: PrepInsightsViewProps) {
               <CardDescription>{error}</CardDescription>
             </CardHeader>
             <CardContent>
-              <Button onClick={() => void loadInsights()}>Try again</Button>
+              <Button onClick={() => void loadInsights(filter)}>
+                Try again
+              </Button>
             </CardContent>
           </Card>
         ) : insights ? (

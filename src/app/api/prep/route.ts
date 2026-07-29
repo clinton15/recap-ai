@@ -1,5 +1,6 @@
 import { GoogleGenAI, Type } from "@google/genai";
 import { NextResponse } from "next/server";
+import { toFriendlyAiError } from "@/lib/ai-errors";
 import { createClient } from "@/lib/supabase/server";
 import type { ExtractedTopic, Interview, PrepInsights } from "@/lib/types";
 
@@ -74,7 +75,16 @@ function normalizeInsights(value: PrepInsights): PrepInsights | null {
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+function matchesSubstring(value: string, filter: string) {
+  const normalizedValue = value.toLowerCase();
+  const normalizedFilter = filter.toLowerCase();
+  return (
+    normalizedValue.includes(normalizedFilter) ||
+    normalizedFilter.includes(normalizedValue)
+  );
+}
+
+export async function GET(request: Request) {
   try {
     const supabase = createClient();
     const {
@@ -89,6 +99,17 @@ export async function GET() {
       return NextResponse.json(
         { error: "GEMINI_API_KEY is not configured" },
         { status: 500 }
+      );
+    }
+
+    const { searchParams } = new URL(request.url);
+    const roleFilter = searchParams.get("role")?.trim() ?? "";
+    const companyFilter = searchParams.get("company")?.trim() ?? "";
+
+    if (roleFilter && companyFilter) {
+      return NextResponse.json(
+        { error: "Provide either role or company, not both" },
+        { status: 400 }
       );
     }
 
@@ -113,12 +134,36 @@ export async function GET() {
       );
     }
 
+    const scopedInterviews = interviews.filter((interview) => {
+      if (roleFilter) {
+        return matchesSubstring(interview.role, roleFilter);
+      }
+      if (companyFilter) {
+        return matchesSubstring(interview.company, companyFilter);
+      }
+      return true;
+    });
+
+    if (scopedInterviews.length < 2) {
+      const scopeLabel = roleFilter
+        ? `role "${roleFilter}"`
+        : companyFilter
+          ? `company "${companyFilter}"`
+          : "this filter";
+      return NextResponse.json(
+        {
+          error: `Need at least two interviews matching ${scopeLabel} to spot patterns. Try a broader filter or log more interviews.`,
+        },
+        { status: 400 }
+      );
+    }
+
     const { data: topics, error: topicsError } = await supabase
       .from("extracted_topics")
       .select("*")
       .in(
         "interview_id",
-        interviews.map((interview) => interview.id)
+        scopedInterviews.map((interview) => interview.id)
       )
       .returns<ExtractedTopic[]>();
 
@@ -127,7 +172,7 @@ export async function GET() {
     }
 
     const interviewById = new Map(
-      interviews.map((interview) => [interview.id, interview])
+      scopedInterviews.map((interview) => [interview.id, interview])
     );
     const allTopicsWithContext = (topics ?? [])
       .map((topic) => {
@@ -153,10 +198,26 @@ export async function GET() {
           a.interview.date.localeCompare(b.interview.date)
       );
 
+    if (allTopicsWithContext.length === 0) {
+      return NextResponse.json(
+        {
+          error:
+            "No extracted topics in the selected scope. Try another filter or add more detailed notes.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const scopeNote = roleFilter
+      ? ` Focus on patterns relevant to roles similar to "${roleFilter}".`
+      : companyFilter
+        ? ` Focus on patterns from interviews at companies similar to "${companyFilter}".`
+        : "";
+
     const gemini = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
     const response = await gemini.models.generateContent({
       model: "gemini-3.5-flash",
-      contents: `Here is the candidate's interview topic history, oldest to newest:\n\n${JSON.stringify(
+      contents: `Here is the candidate's interview topic history, oldest to newest:${scopeNote}\n\n${JSON.stringify(
         allTopicsWithContext
       )}`,
       config: {
@@ -195,8 +256,10 @@ export async function GET() {
 
     return NextResponse.json(insights);
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Unexpected prep analysis error";
-    return NextResponse.json({ error: message }, { status: 500 });
+    const { message, status } = toFriendlyAiError(
+      error,
+      "Couldn't analyze your interview history right now. Please try again."
+    );
+    return NextResponse.json({ error: message }, { status });
   }
 }
