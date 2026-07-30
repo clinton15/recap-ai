@@ -15,6 +15,19 @@ export default async function NewInterviewPage() {
     redirect("/login");
   }
 
+  const { data: companies } = await supabase
+    .from("interviews")
+    .select("company")
+    .eq("user_id", user.id);
+
+  const companySuggestions = Array.from(
+    new Set(
+      (companies ?? [])
+        .map((row) => row.company?.trim())
+        .filter((company): company is string => Boolean(company))
+    )
+  ).sort((a, b) => a.localeCompare(b));
+
   return (
     <div className="min-h-screen bg-slate-50">
       <AppHeader email={user.email} />
@@ -33,7 +46,7 @@ export default async function NewInterviewPage() {
           </Button>
         </div>
 
-        <InterviewForm />
+        <InterviewForm companySuggestions={companySuggestions} />
       </main>
     </div>
   );

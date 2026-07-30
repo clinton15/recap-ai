@@ -139,6 +139,19 @@ export async function POST(request: Request) {
       Array.isArray(parsed.topics) ? parsed.topics : []
     );
 
+    // Replace any existing rows so retries never append duplicates.
+    const { error: deleteError } = await supabase
+      .from("extracted_topics")
+      .delete()
+      .eq("interview_id", interviewId);
+
+    if (deleteError) {
+      return NextResponse.json(
+        { error: deleteError.message },
+        { status: 500 }
+      );
+    }
+
     if (topics.length > 0) {
       const { error: insertError } = await supabase
         .from("extracted_topics")

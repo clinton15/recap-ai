@@ -3,18 +3,24 @@
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
+import { CompanyAutocomplete } from "@/components/company-autocomplete";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { VoiceNotesButton } from "@/components/voice-notes-button";
 import { createClient } from "@/lib/supabase/client";
 import type { Interview } from "@/lib/types";
 
 type InterviewFormProps = {
   interview?: Interview;
+  companySuggestions?: string[];
 };
 
-export function InterviewForm({ interview }: InterviewFormProps) {
+export function InterviewForm({
+  interview,
+  companySuggestions = [],
+}: InterviewFormProps) {
   const router = useRouter();
   const isEditing = Boolean(interview);
   const [company, setCompany] = useState(interview?.company ?? "");
@@ -25,6 +31,10 @@ export function InterviewForm({ interview }: InterviewFormProps) {
   const [rawNotes, setRawNotes] = useState(interview?.raw_notes ?? "");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // If create succeeds but extract fails, retry extract on the same interview.
+  const [createdInterviewId, setCreatedInterviewId] = useState<string | null>(
+    null
+  );
 
   async function runExtraction(interviewId: string) {
     const response = await fetch("/api/extract", {
@@ -75,15 +85,7 @@ export function InterviewForm({ interview }: InterviewFormProps) {
 
         const notesChanged = values.raw_notes !== interview.raw_notes.trim();
         if (notesChanged) {
-          const { error: deleteError } = await supabase
-            .from("extracted_topics")
-            .delete()
-            .eq("interview_id", interview.id);
-
-          if (deleteError) {
-            throw new Error(deleteError.message);
-          }
-
+          // Extract route clears + replaces topics; no client-side delete needed.
           await runExtraction(interview.id);
         }
 
@@ -92,19 +94,36 @@ export function InterviewForm({ interview }: InterviewFormProps) {
         return;
       }
 
-      const { data: created, error: insertError } = await supabase
-        .from("interviews")
-        .insert({ user_id: user.id, ...values })
-        .select("id")
-        .single();
+      let interviewId = createdInterviewId;
 
-      if (insertError || !created) {
-        throw new Error(insertError?.message ?? "Failed to save interview.");
+      if (interviewId) {
+        const { error: updateError } = await supabase
+          .from("interviews")
+          .update(values)
+          .eq("id", interviewId)
+          .eq("user_id", user.id);
+
+        if (updateError) {
+          throw new Error(updateError.message);
+        }
+      } else {
+        const { data: created, error: insertError } = await supabase
+          .from("interviews")
+          .insert({ user_id: user.id, ...values })
+          .select("id")
+          .single();
+
+        if (insertError || !created) {
+          throw new Error(insertError?.message ?? "Failed to save interview.");
+        }
+
+        interviewId = created.id;
+        setCreatedInterviewId(created.id);
       }
 
-      await runExtraction(created.id);
+      await runExtraction(interviewId);
 
-      router.push(`/interviews/${created.id}`);
+      router.push(`/interviews/${interviewId}`);
       router.refresh();
     } catch (submitError) {
       setError(
@@ -142,10 +161,11 @@ export function InterviewForm({ interview }: InterviewFormProps) {
           <Label htmlFor="company" required>
             Company
           </Label>
-          <Input
+          <CompanyAutocomplete
             id="company"
             value={company}
-            onChange={(event) => setCompany(event.target.value)}
+            onChange={setCompany}
+            suggestions={companySuggestions}
             placeholder="Acme"
             required
           />
@@ -189,6 +209,7 @@ export function InterviewForm({ interview }: InterviewFormProps) {
           className="min-h-48"
           required
         />
+        <VoiceNotesButton value={rawNotes} onChange={setRawNotes} />
         {isEditing && (
           <p className="text-xs text-muted-foreground">
             Changing the notes will re-run topic extraction for this interview.
@@ -203,7 +224,11 @@ export function InterviewForm({ interview }: InterviewFormProps) {
       )}
 
       <Button type="submit" className="w-full sm:w-auto">
-        {isEditing ? "Save changes" : "Save & extract topics"}
+        {isEditing
+          ? "Save changes"
+          : createdInterviewId
+            ? "Retry extraction"
+            : "Save & extract topics"}
       </Button>
     </form>
   );

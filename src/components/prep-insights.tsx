@@ -21,11 +21,13 @@ import {
 } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { downloadPrepPdf } from "@/lib/prep-pdf";
 import type {
   ConfidenceTrendPoint,
   PrepInsights,
   TopicConfidenceTrend,
 } from "@/lib/types";
+import { Download } from "lucide-react";
 
 type PrepFilterOption =
   | { type: "all" }
@@ -169,6 +171,16 @@ export function PrepInsightsView({
     return "Patterns and priorities generated from your complete history.";
   }, [filter]);
 
+  const scopeLabel = useMemo(() => {
+    if (filter.type === "role") {
+      return `Role — ${filter.value}`;
+    }
+    if (filter.type === "company") {
+      return `Company — ${filter.value}`;
+    }
+    return "All interviews";
+  }, [filter]);
+
   const loadInsights = useCallback(async (nextFilter: PrepFilterOption) => {
     setLoading(true);
     setError(null);
@@ -287,42 +299,61 @@ export function PrepInsightsView({
             </p>
           </div>
 
-          {hasFilters && (
-            <div className="w-full space-y-2 sm:w-72">
-              <Label htmlFor="prep-scope">Analyze by</Label>
-              <select
-                id="prep-scope"
-                className="flex h-10 w-full rounded-md border border-input bg-white px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                value={filterToSelectValue(filter)}
-                onChange={(event) =>
-                  setFilter(parseFilterValue(event.target.value))
+          <div className="flex w-full flex-col gap-3 sm:w-auto sm:items-end">
+            {insights && !loading && !error && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() =>
+                  downloadPrepPdf({
+                    insights,
+                    scopeLabel,
+                  })
                 }
               >
-                <option value="all">All interviews</option>
-                {roles.length > 0 && (
-                  <optgroup label="Role">
-                    {roles.map((role) => (
-                      <option key={`role:${role}`} value={`role:${role}`}>
-                        {role}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                {companies.length > 0 && (
-                  <optgroup label="Company">
-                    {companies.map((company) => (
-                      <option
-                        key={`company:${company}`}
-                        value={`company:${company}`}
-                      >
-                        {company}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-              </select>
-            </div>
-          )}
+                <Download className="mr-2 h-4 w-4" />
+                Download PDF
+              </Button>
+            )}
+
+            {hasFilters && (
+              <div className="w-full space-y-2 sm:w-72">
+                <Label htmlFor="prep-scope">Analyze by</Label>
+                <select
+                  id="prep-scope"
+                  className="flex h-10 w-full rounded-md border border-input bg-white px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                  value={filterToSelectValue(filter)}
+                  onChange={(event) =>
+                    setFilter(parseFilterValue(event.target.value))
+                  }
+                >
+                  <option value="all">All interviews</option>
+                  {roles.length > 0 && (
+                    <optgroup label="Role">
+                      {roles.map((role) => (
+                        <option key={`role:${role}`} value={`role:${role}`}>
+                          {role}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {companies.length > 0 && (
+                    <optgroup label="Company">
+                      {companies.map((company) => (
+                        <option
+                          key={`company:${company}`}
+                          value={`company:${company}`}
+                        >
+                          {company}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </div>
+            )}
+          </div>
         </div>
 
         {loading ? (
